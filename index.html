@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <script src="https://d3js.org/d3.v7.min.js"></script>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            margin: 30px;
+            background-color: #f0f0f0;
+        }
+        .chart-container {
+            background-color: white;
+            padding: 30px;
+            border-radius: 8px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        h1 {
+            text-align: center;
+            color: #333;
+            margin-bottom: 30px;
+        }
+        .axis-label {
+            font-size: 12px;
+            fill: #666;
+        }
+        .legend {
+            font-size: 12px;
+            cursor: pointer;
+        }
+        .tooltip {
+            position: absolute;
+            background-color: rgba(0,0,0,0.7);
+            color: white;
+            padding: 8px 12px;
+            border-radius: 4px;
+            font-size: 12px;
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 0.3s;
+        }
+        .note {
+            text-align: center;
+            margin-top: 20px;
+            color: #666;
+            font-size: 14px;
+        }
+    </style>
+</head>
+<body>
+    <div class="chart-container">
+        <h1>Chart 4 (frequency)</h1>
+        <div id="chart"></div>
+        <p class="note">Note that the values are not to be exactly replicated</p>
+    </div>
+    <div class="tooltip"></div>
+
+    <script>
+        // 设置图表尺寸
+        const width = 900;
+        const height = 500;
+        const margin = { top: 40, right: 40, bottom: 60, left: 60 };
+        const innerWidth = width - margin.left - margin.right;
+        const innerHeight = height - margin.top - margin.bottom;
+
+        // 创建SVG容器
+        const svg = d3.select("#chart")
+            .append("svg")
+            .attr("width", width)
+            .attr("height", height)
+            .append("g")
+            .attr("transform", `translate(${margin.left}, ${margin.top})`);
+
+        // 定义模型和颜色
+        const models = [
+            { name: "Set model", color: "#4daf4a" },
+            { name: "Sequence model", color: "#e41a1c" },
+            { name: "Vector model", color: "#377eb8" },
+            { name: "End-to-end", color: "#984ea3" }
+        ];
+
+        // 生成模拟数据
+        function generateData() {
+            const years = d3.range(1980, 2021, 1);
+            const data = years.map(year => {
+                const baseValue = Math.sin((year - 1980) * 0.1) + 1;
+                let values = {};
+                
+                // 为每个模型生成不同的频率值
+                models.forEach((model, i) => {
+                    let value;
+                    if (year < 2000) {
+                        // 早期年份值较小
+                        value = Math.random() * baseValue * (i + 1) * 0.5;
+                    } else if (year < 2015) {
+                        // 中期逐渐增长
+                        value = Math.random() * baseValue * (i + 1) * 0.8 + (year - 2000) * 0.1;
+                    } else {
+                        // 2015年后快速增长，特别是最后一个模型
+                        value = Math.random() * baseValue * (i + 1) + (year - 2015) * (i === 3 ? 0.8 : 0.3);
+                    }
+                    values[model.name] = Math.min(Math.max(value, 0), 10);
+                });
+                
+                return { year, ...values };
+            });
+            return data;
+        }
+
+        const data = generateData();
+
+        // 创建堆叠布局
+        const stack = d3.stack()
+            .keys(models.map(d => d.name))
+            .order(d3.stackOrderNone)
+            .offset(d3.stackOffsetNone);
+
+        const stackedData = stack(data);
+
+        // 创建比例尺
+        const xScale = d3.scaleLinear()
+            .domain(d3.extent(data, d => d.year))
+            .range([0, innerWidth]);
+
+        const yScale = d3.scaleLinear()
+            .domain([0, 10])  // 频率最大值设为10
+            .range([innerHeight, 0]);
+
+        // 创建x轴和y轴
+        const xAxis = d3.axisBottom(xScale)
+            .tickFormat(d3.format("d"))
+            .ticks(10);
+
+        const yAxis = d3.axisLeft(yScale)
+            .ticks(5);
+
+        // 添加x轴
+        svg.append("g")
+            .attr("class", "x-axis")
+            .attr("transform", `translate(0, ${innerHeight})`)
+            .call(xAxis)
+            .append("text")
+            .attr("class", "axis-label")
+            .attr("x", innerWidth / 2)
+            .attr("y", 40)
+            .text("Year");
+
+        // 添加y轴
+        svg.append("g")
+            .attr("class", "y-axis")
+            .call(yAxis)
+            .append("text")
+            .attr("class", "axis-label")
+            .attr("transform", "rotate(-90)")
+            .attr("x", -innerHeight / 2)
+            .attr("y", -40)
+            .attr("text-anchor", "middle")
+            .text("Frequency");
+
+        // 初始状态所有模型可见
+        const visibleModels = new Set(models.map(d => d.name));
+
+        // 创建区域生成器
+        const area = d3.area()
+            .x(d => xScale(d.data.year))
+            .y0(d => yScale(d[0]))
+            .y1(d => yScale(d[1]))
+            .curve(d3.curveMonotoneX);
+
+        // 添加面积路径
+        const areaGroups = svg.selectAll(".area-group")
+            .data(stackedData)
+            .enter()
+            .append("g")
+            .attr("class", "area-group");
+
+        areaGroups.append("path")
+            .attr("class", "area")
+            .attr("fill", d => models.find(m => m.name === d.key).color)
+            .attr("fill-opacity", 0.7)
+            .attr("d", d => area(d.filter(p => visibleModels.has(d.key))))
+            // 初始状态设置为不可见
+            .attr("opacity", 0)
+            // 添加过渡动画
+            .transition()
+            .duration(1500)
+            .delay((d, i) => i * 200)
+            .attr("opacity", 1);
+
+        // 添加交互层用于捕获鼠标事件
+        const interactionLayer = svg.append("g")
+            .attr("class", "interaction-layer");
+
+        interactionLayer.selectAll(".interaction-path")
+            .data(stackedData)
+            .enter()
+            .append("path")
+            .attr("class", "interaction-path")
+            .attr("d", d => area(d))
+            .attr("fill", "transparent")
+            .attr("pointer-events", "all")
+            .on("mousemove", function(event, d) {
+                // 计算鼠标位置对应的年份
+                const year = xScale.invert(d3.pointer(event)[0]);
+                const closestYear = Math.round(year);
+                
+                // 找到对应年份的数据
+                const yearData = data.find(item => item.year === closestYear);
+                if (!yearData) return;
+                
+                // 计算该年份的累积值
+                let cumulative = 0;
+                let value = 0;
+                
+                stackedData.forEach((layer, i) => {
+                    const layerData = layer.find(p => p.data.year === closestYear);
+                    if (layerData) {
+                        cumulative += layerData[1] - layerData[0];
+                        if (layer.key === d.key) {
+                            value = layerData[1] - layerData[0];
+                        }
+                    }
+                });
+                
+                // 显示 tooltip
+                const tooltip = d3.select(".tooltip");
+                tooltip.html(`
+                    <div>Year: ${closestYear}</div>
+                    <div>Model: ${d.key}</div>
+                    <div>Frequency: ${value.toFixed(2)}</div>
+                `)
+                .style("left", (event.pageX + 10) + "px")
+                .style("top", (event.pageY - 20) + "px")
+                .style("opacity", 1);
+            })
+            .on("mouseout", () => {
+                d3.select(".tooltip").style("opacity", 0);
+            });
+
+        // 添加图例
+        const legend = svg.append("g")
+            .attr("class", "legend")
+            .attr("transform", `translate(${innerWidth - 200}, 0)`);
+
+        legend.selectAll("g")
+            .data(models)
+            .enter()
+            .append("g")
+            .attr("transform", (d, i) => `translate(0, ${i * 20})`)
+            .on("click", function(event, d) {
+                // 切换模型可见性
+                if (visibleModels.has(d.name)) {
+                    visibleModels.delete(d.name);
+                    d3.select(this).select("rect").attr("stroke", "none");
+                } else {
+                    visibleModels.add(d.name);
+                    d3.select(this).select("rect").attr("stroke", "black").attr("stroke-width", 2);
+                }
+                
+                // 更新面积图
+                svg.selectAll(".area")
+                    .data(stackedData)
+                    .transition()
+                    .duration(700)
+                    .attr("d", d => area(d.filter(p => visibleModels.has(d.key))))
+                    .attr("opacity", d => visibleModels.has(d.key) ? 1 : 0);
+            })
+            .append("rect")
+            .attr("width", 15)
+            .attr("height", 15)
+            .attr("fill", d => d.color)
+            .attr("fill-opacity", 0.7)
+            .attr("stroke", "black")
+            .attr("stroke-width", 2);
+
+        legend.selectAll("g")
+            .append("text")
+            .attr("x", 20)
+            .attr("y", 12)
+            .text(d => d.name);
+    </script>
+</body>
+</html>
